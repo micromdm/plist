@@ -172,6 +172,56 @@ func TestDecodeLargeNegativeInteger(t *testing.T) {
 	}
 }
 
+// The cases mirror what plutil -lint accepts and rejects: one optional sign,
+// then decimal or 0x/0X hex. Leading zeros don't mean octal and there is no
+// 0b/0o. Surrounding whitespace is trimmed (plutil rejects it, we're lenient).
+func TestDecodeIntegerSyntax(t *testing.T) {
+	valid := []struct {
+		in   string
+		want interface{} // decoded into a value of this type
+	}{
+		{"+5", uint64(5)},
+		{"+0", uint64(0)},
+		{"-0", int64(0)},
+		{"017", uint64(17)},
+		{"+017", uint64(17)},
+		{"0x1F", uint64(31)},
+		{"0X1F", uint64(31)},
+		{"0x1f", uint64(31)},
+		{"0x0", uint64(0)},
+		{"+0x10", uint64(16)},
+		{"-0x10", int64(-16)},
+		{"0x00000000000000000001", uint64(1)},
+		{"0xFFFFFFFFFFFFFFFF", uint64(18446744073709551615)},
+		{"+18446744073709551615", uint64(18446744073709551615)},
+		{"-0x8000000000000000", int64(-9223372036854775808)},
+		{" 0x1F ", uint64(31)},
+	}
+	for _, tt := range valid {
+		got := reflect.New(reflect.TypeOf(tt.want))
+		if err := Unmarshal([]byte(xmlDoc("<integer>"+tt.in+"</integer>")), got.Interface()); err != nil {
+			t.Errorf("%q: unexpected error: %v", tt.in, err)
+			continue
+		}
+		if !reflect.DeepEqual(got.Elem().Interface(), tt.want) {
+			t.Errorf("%q: got %v, want %v", tt.in, got.Elem().Interface(), tt.want)
+		}
+	}
+
+	invalid := []string{
+		"++5", "+-5", "-+5", "--5",
+		"0x", "-0x", "0x-5", "0x+5", "0xG", "0x 1F", "00x1F",
+		"0b101", "-0b101", "0o17", "-0o17", "1_000",
+		"0x10000000000000000", "-0x8000000000000001", "-9223372036854775809",
+	}
+	for _, in := range invalid {
+		var v interface{}
+		if err := Unmarshal([]byte(xmlDoc("<integer>"+in+"</integer>")), &v); err == nil {
+			t.Errorf("%q: expected error, got %#v", in, v)
+		}
+	}
+}
+
 func TestDecodeReal(t *testing.T) {
 	const input = `<?xml version="1.0" encoding="UTF-8"?>
 <!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
