@@ -243,19 +243,29 @@ func (p *xmlParser) parseInteger(element *xml.StartElement) (*plistValue, error)
 	if err := p.DecodeElement(&s, element); err != nil {
 		return nil, err
 	}
-	// Determine if this is a negative number by checking for minus sign.
+	// Like CoreFoundation, accept one optional sign followed by decimal or
+	// 0x/0X-prefixed hex. ParseUint rejects any further sign, so "+-5" fails.
+	// Leading zeros stay decimal ("017" is 17); there is no octal or binary.
 	s = strings.TrimSpace(s)
-	if strings.HasPrefix(s, "-") {
-		i, err := strconv.ParseInt(s, 10, 64)
-		if err != nil {
-			return nil, err
-		}
-		return &plistValue{Integer, signedInt{uint64(i), true}}, nil
+	orig := s
+	negative := strings.HasPrefix(s, "-")
+	if negative || strings.HasPrefix(s, "+") {
+		s = s[1:]
 	}
-	// Otherwise assume positive number and put into uint64.
-	u, err := strconv.ParseUint(s, 10, 64)
+	base := 10
+	if strings.HasPrefix(s, "0x") || strings.HasPrefix(s, "0X") {
+		s, base = s[2:], 16
+	}
+	u, err := strconv.ParseUint(s, base, 64)
 	if err != nil {
 		return nil, err
+	}
+	if negative {
+		// The magnitude of math.MinInt64 is 1<<63, one past MaxInt64.
+		if u > 1<<63 {
+			return nil, fmt.Errorf("plist: integer %s out of range", orig)
+		}
+		return &plistValue{Integer, signedInt{-u, true}}, nil
 	}
 	return &plistValue{Integer, signedInt{u, false}}, nil
 }
