@@ -12,9 +12,6 @@ import (
 	"time"
 )
 
-// maxXMLNodes bounds the TOTAL number of XML nodes allowed in a plist document.
-var maxXMLNodes = 1 << 21 // roughly 2.1 million nodes
-
 // maxXMLDepth bounds the maximum depth of the XML element tree to prevent stack exhaustion.
 const maxXMLDepth = 129 // 128 but we include <plist>
 
@@ -24,9 +21,9 @@ var replacer = strings.NewReplacer("\t", "", "\n", "", " ", "", "\r", "")
 
 // xmlParser uses xml.Decoder to parse an xml plist into the corresponding plistValues
 type xmlParser struct {
-	depth       int // current depth of the XML element tree
-	nodes       int // total number of XML nodes encountered so far
-	maxXMLNodes int // maximum number of XML nodes allowed during decoding
+	depth  int          // current depth of the XML element tree
+	nodes  int          // total number of XML nodes encountered so far
+	limits decodeLimits // resource limits for decoding
 	*xml.Decoder
 }
 
@@ -44,8 +41,8 @@ func (p *xmlParser) Token() (xml.Token, error) {
 }
 
 // newXMLParser returns a new xmlParser
-func newXMLParser(r io.Reader) *xmlParser {
-	return &xmlParser{Decoder: xml.NewDecoder(r), maxXMLNodes: maxXMLNodes}
+func newXMLParser(r io.Reader, limits decodeLimits) *xmlParser {
+	return &xmlParser{Decoder: xml.NewDecoder(r), limits: limits}
 }
 
 func (p *xmlParser) parseDocument(start *xml.StartElement) (*plistValue, error) {
@@ -76,8 +73,8 @@ func (p *xmlParser) parseDocument(start *xml.StartElement) (*plistValue, error) 
 func (p *xmlParser) parseXMLElement(element *xml.StartElement) (*plistValue, error) {
 	// verify total object nodes and depth before parsing this element
 	p.nodes++
-	if p.nodes > p.maxXMLNodes {
-		return nil, fmt.Errorf("plist: object graph exceeds maximum size (%d nodes)", p.maxXMLNodes)
+	if p.nodes > p.limits.maxNodes {
+		return nil, fmt.Errorf("plist: object graph exceeds maximum size (%d nodes)", p.limits.maxNodes)
 	}
 
 	if p.depth >= maxXMLDepth {

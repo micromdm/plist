@@ -23,23 +23,19 @@ type plistTrailer struct {
 }
 
 type binaryParser struct {
-	OffsetTable    []uint64        // array of offsets for each object in plist
-	plistTrailer                   // last 32 bytes of plist
-	io.ReadSeeker                  // reader for plist data
-	inProgress     map[uint64]bool // indices currently on the recursion stack (cycle detection)
-	depth          int             // current recursion depth
-	nodes          int             // total materialized objects so far (expansion budget)
-	bytes          uint64          // total data/string bytes materialized so far (size budget)
-	maxObjectNodes int             // maximum number of objects allowed during decoding
+	OffsetTable   []uint64        // array of offsets for each object in plist
+	plistTrailer                  // last 32 bytes of plist
+	io.ReadSeeker                 // reader for plist data
+	inProgress    map[uint64]bool // indices currently on the recursion stack (cycle detection)
+	depth         int             // current recursion depth
+	nodes         int             // total materialized objects so far (expansion budget)
+	bytes         uint64          // total data/string bytes materialized so far (size budget)
+	limits        decodeLimits    // resource limits for decoding
 }
 
 // maxObjectDepth bounds binary-plist reference nesting to prevent
 // stack exhaustion.
 const maxObjectDepth = 128
-
-// maxObjectNodes bounds the TOTAL number of objects materialized while
-// decoding, defeating exponential-expansion inputs.
-var maxObjectNodes = 1 << 21 // ~2.1M
 
 // headerSize is the fixed "bplist00" magic; trailerSize is the fixed 32-byte
 // trailer. Object offsets live in [headerSize, OffsetTableOffset).
@@ -57,9 +53,9 @@ var maxObjectBytes uint64 = 1 << 26 // 64MB
 
 // newBinaryParser takes in a ReadSeeker for the bytes of a binary plist and
 // returns a parser after reading the offset table and trailer.
-func newBinaryParser(r io.ReadSeeker) (*binaryParser, error) {
+func newBinaryParser(r io.ReadSeeker, limits decodeLimits) (*binaryParser, error) {
 	bp := &binaryParser{
-		maxObjectNodes: maxObjectNodes,
+		limits: limits,
 	}
 	bp.ReadSeeker = r
 
@@ -151,8 +147,8 @@ func (bp *binaryParser) parseObjectRef(index uint64) (val *plistValue, err error
 
 	// total expansion budget
 	bp.nodes++
-	if bp.nodes > bp.maxObjectNodes {
-		return nil, fmt.Errorf("plist: object graph exceeds maximum size (%d nodes)", bp.maxObjectNodes)
+	if bp.nodes > bp.limits.maxNodes {
+		return nil, fmt.Errorf("plist: object graph exceeds maximum size (%d nodes)", bp.limits.maxNodes)
 	}
 
 	// max depth check
