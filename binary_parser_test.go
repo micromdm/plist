@@ -28,10 +28,7 @@ func TestBinaryParserSelfReference(t *testing.T) {
 //     The node budget must reject it QUICKLY (finish well under the timeout AND
 //     return an error). This is the case parse-layer memoization alone fails.
 func TestBinaryParserExponentialFanout(t *testing.T) {
-	// Shrink the budget so the guard trips almost immediately — we're
-	// verifying the guard fires, not how fast it counts to 2 million.
-	defer func(n int) { maxObjectNodes = n }(maxObjectNodes)
-	maxObjectNodes = 1000
+	t.Parallel()
 
 	const n = 40
 	objs := make([][]byte, n+1)
@@ -41,11 +38,14 @@ func TestBinaryParserExponentialFanout(t *testing.T) {
 	objs[n] = asciiObj("leaf")
 	data := buildBinaryPlist(objs, 0, 2)
 
+	// A small budget makes the guard trip almost immediately. We're checking
+	// that the guard fires, not how fast it counts to the default limit.
+	dec := NewBinaryDecoder(bytes.NewReader(data))
+	dec.SetMaxNodes(1000)
+
 	var out interface{}
-	err := Unmarshal(data, &out)
-	if err == nil || !strings.Contains(err.Error(), "object graph exceeds maximum size") {
-		t.Fatalf("want maximum-size error, got %v", err)
-	}
+	err := dec.Decode(&out)
+	wantErrContaining(t, err, "object graph exceeds maximum size")
 }
 
 // 3. Deep linear chain deeper than maxObjectDepth: must error ("depth"), not overflow.

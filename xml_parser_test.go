@@ -63,24 +63,28 @@ func TestXMLDepthLimit(t *testing.T) {
 
 // <plist> and the container take two nodes; <key> isn't counted.
 func TestXMLNodeLimit(t *testing.T) {
-	oldMax := maxXMLNodes
-	maxXMLNodes = 6500
-	t.Cleanup(func() {
-		maxXMLNodes = oldMax
-	})
+	const limit = 5
+	// parseXMLElement counts <plist> and the container itself,
+	// so a container holding n values costs n+2 nodes.
+	// Dict <key> elements are not counted.
+	const maxValues = limit - 2
 	for _, tc := range []struct{ name, open, value, close string }{
 		{"array", "<array>", "<true/>", "</array>"},
 		{"dict", "<dict>", "<key>k</key><true/>", "</dict>"},
 	} {
 		t.Run(tc.name+" at the limit decodes", func(t *testing.T) {
+			dec := NewXMLDecoder(bytes.NewReader([]byte(xmlDoc(tc.open + strings.Repeat(tc.value, maxValues) + tc.close))))
+			dec.SetMaxNodes(limit)
 			var v interface{}
-			if err := Unmarshal([]byte(xmlDoc(tc.open+strings.Repeat(tc.value, maxXMLNodes-2)+tc.close)), &v); err != nil {
+			if err := dec.Decode(&v); err != nil {
 				t.Fatal(err)
 			}
 		})
 		t.Run(tc.name+" one past the limit fails", func(t *testing.T) {
+			dec := NewXMLDecoder(bytes.NewReader([]byte(xmlDoc(tc.open + strings.Repeat(tc.value, maxValues+1) + tc.close))))
+			dec.SetMaxNodes(limit)
 			var v interface{}
-			wantErrContaining(t, Unmarshal([]byte(xmlDoc(tc.open+strings.Repeat(tc.value, maxXMLNodes-1)+tc.close)), &v), "maximum size")
+			wantErrContaining(t, dec.Decode(&v), "maximum size")
 		})
 	}
 }

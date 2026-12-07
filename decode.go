@@ -31,11 +31,30 @@ func Unmarshal(data []byte, v interface{}) error {
 	return NewXMLDecoder(bytes.NewReader(data)).Decode(v)
 }
 
+const (
+	defaultMaxNodes = 1 << 21 // ~2.1M
+)
+
+// decodeLimits holds the resource limits for a single Decode call.
+// Zero values mean "use the package default".
+type decodeLimits struct {
+	// maxNodes bounds the TOTAL number of nodes allowed in a document.
+	maxNodes int
+}
+
+func (l decodeLimits) withDefaults() decodeLimits {
+	if l.maxNodes <= 0 {
+		l.maxNodes = defaultMaxNodes
+	}
+	return l
+}
+
 // A Decoder reads and decodes Apple plist objects from an input stream.
 // The plists can be in XML or binary format.
 type Decoder struct {
 	reader   io.Reader // binary decoders assert this to io.ReadSeeker
 	isBinary bool      // true if this is a binary plist
+	limits   decodeLimits
 }
 
 // NewDecoder returns a new XML plist decoder.
@@ -55,10 +74,14 @@ func NewBinaryDecoder(r io.ReadSeeker) *Decoder {
 	return &Decoder{reader: r, isBinary: true}
 }
 
+func (d *Decoder) SetMaxNodes(n int) { d.limits.maxNodes = n }
+
 // Decode reads the next plist-encoded value from its input and stores it in
 // the value pointed to by v.  Decode uses xml.Decoder to do the heavy lifting
 // for XML plists, and uses binaryParser for binary plists.
 func (d *Decoder) Decode(v interface{}) error {
+	limits := d.limits.withDefaults()
+
 	val := reflect.ValueOf(v)
 	if val.Kind() != reflect.Ptr {
 		return errors.New("plist: non-pointer passed to Unmarshal")
@@ -71,7 +94,7 @@ func (d *Decoder) Decode(v interface{}) error {
 		if !ok {
 			return fmt.Errorf("binary plist decoder requires an io.ReadSeeker")
 		}
-		parser, err := newBinaryParser(r)
+		parser, err := newBinaryParser(r, limits)
 		if err != nil {
 			return err
 		}
@@ -81,7 +104,7 @@ func (d *Decoder) Decode(v interface{}) error {
 		}
 	} else {
 		var err error
-		parser := newXMLParser(d.reader)
+		parser := newXMLParser(d.reader, limits)
 		pval, err = parser.parseDocument(nil)
 		if err != nil {
 			return err
